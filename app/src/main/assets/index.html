@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="hi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>JARVIS</title>
+<style>
+:root{--c:#22d3ee}
+*{box-sizing:border-box}
+body{margin:0;background:#05080f;color:#cfeafc;font-family:monospace;height:100vh;display:flex;flex-direction:column;align-items:center;overflow:hidden}
+h1{letter-spacing:.5em;font-weight:400;margin:22px 0 0;color:var(--c);font-size:17px}
+#status{font-size:12px;opacity:.7;margin:4px 0}
+#nodes{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin:4px 8px}
+.node{font-size:11px;padding:6px 10px;border-radius:8px;border:1px solid;background:#0b1220;letter-spacing:.1em}
+.n1{color:#22d3ee}.n2{color:#4ade80}.n3{color:#f472b6}.n4{color:#cbd5e1}
+canvas{flex:1;min-height:0;width:100%}
+#log{width:94vw;max-height:22vh;overflow:auto;font-size:14px;line-height:1.5;padding:6px 12px}
+.u{color:#9ca3af}.j{color:var(--c)}.s{color:#fbbf24;font-size:12px}
+#bar{display:flex;gap:6px;margin:8px 0 14px;width:94vw}
+input{flex:1;min-width:0;width:100%;background:#0b1220;border:1px solid #164e63;color:#cfeafc;padding:11px;border-radius:10px;font:inherit;margin:3px 0}
+button{background:#0b1220;border:1px solid var(--c);color:var(--c);padding:11px 12px;border-radius:10px;font:inherit}
+button.on{background:var(--c);color:#05080f}
+#panel{position:fixed;inset:6% 4%;background:#07101d;border:1px solid var(--c);border-radius:14px;padding:14px;overflow:auto;z-index:5}
+#panel[hidden]{display:none}
+#ph{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;color:var(--c)}
+.row{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid #12263a;font-size:14px}
+.hint{font-size:12px;opacity:.7;margin:8px 0}.chip{margin:4px 4px 4px 0}
+</style></head><body>
+<h1>J.A.R.V.I.S</h1><div id="status">IDLE</div>
+<div id="nodes">
+ <div class="node n1" data-t="memory">▣ MEMORY</div><div class="node n2" data-t="skills">▣ SKILLS</div>
+ <div class="node n3" data-t="character">▣ CHARACTER</div><div class="node n4" data-t="settings">▣ SETTINGS</div>
+</div>
+<canvas id="orb"></canvas>
+<div id="log"></div>
+<div id="bar"><button id="mic">🎤</button><button id="wakeb">👂 Hey Jarvis</button><input id="txt" placeholder="type karo…"><button id="send">➤</button></div>
+<div id="panel" hidden><div id="ph"><b id="pt"></b><button id="px">✕</button></div><div id="pb"></div></div>
+<script>
+const $=id=>document.getElementById(id);
+const P=k=>Android.getPref(k)||'',S=(k,v)=>Android.setPref(k,v);
+let state='idle',busy=false,wake=false,awake=false,hist=[];
+let facts=JSON.parse(P('facts')||'[]'),character=P('character')||'dost';
+const colors={idle:'#22d3ee',listening:'#4ade80',thinking:'#fbbf24',speaking:'#a78bfa'};
+const CHARS={dost:'Tum user ke dost jaise ho: mazedaar, apnapan, halka mazak.',formal:'Tum bahut vinamr aur professional assistant ho, saaf aur seedhi baat karte ho.',jarvis:'Tum Iron Man ke JARVIS jaise ho: tez, sharif, thoda sarcastic butler. User ko Sir bulao.',teacher:'Tum sabr wale teacher ho: aasaan misaalon se samjhate ho.'};
+function setState(s){state=s;$('status').textContent=s.toUpperCase()+(wake?' · WAKE ON':'');document.documentElement.style.setProperty('--c',colors[s])}
+function log(c,t){const d=document.createElement('div');d.className=c;d.textContent=(c==='u'?'Aap: ':c==='j'?'Jarvis: ':'')+t;$('log').append(d);$('log').scrollTop=1e9}
+
+// ---- Orb ----
+const cv=$('orb'),ctx=cv.getContext('2d'),N=600,pts=[];
+for(let i=0;i<N;i++){const y=1-2*(i+.5)/N,r=Math.sqrt(1-y*y),t=Math.PI*(1+Math.sqrt(5))*i;pts.push([Math.cos(t)*r,y,Math.sin(t)*r])}
+let a=0,pulse=0;
+(function draw(){cv.width=cv.clientWidth;cv.height=cv.clientHeight;const W=cv.width,H=cv.height,R=Math.min(W,H)*.32;
+ctx.clearRect(0,0,W,H);a+=state==='thinking'?.04:.008;pulse+=.15;
+const amp=state==='speaking'?.12*(1+Math.sin(pulse*2)):state==='listening'?.06*Math.sin(pulse):.02*Math.sin(pulse*.3);
+ctx.fillStyle=colors[state];
+for(const[p0,p1,p2]of pts){const x=p0*Math.cos(a)-p2*Math.sin(a),z=p0*Math.sin(a)+p2*Math.cos(a);
+const s=R*(1+amp+(state==='speaking'?.05*Math.sin(p1*6+pulse):0));ctx.globalAlpha=.25+.75*(z+1)/2;ctx.fillRect(W/2+x*s,H/2+p1*s,2,2)}
+requestAnimationFrame(draw)})();
+
+// ---- Network via Android (no CORS problem) ----
+const pend={};
+window.__http=(id,st,b64)=>{const text=new TextDecoder().decode(Uint8Array.from(atob(b64),c=>c.charCodeAt(0)));pend[id]({status:st,text});delete pend[id]};
+const http=(url,headers,body)=>new Promise(res=>{const id=''+Math.random();pend[id]=res;Android.http(id,url,JSON.stringify(headers),body)});
+
+function sysPrompt(){
+ const f=facts.length?facts.map(x=>'- '+x).join('\n'):'(abhi kuch yaad nahi)';
+ return `Tum JARVIS ho, user ke phone ke personal AI assistant.
+Andaaz: ${CHARS[character]}
+Abhi ka samay: ${new Date().toString()}
+User ke baare me jo tumhe yaad hai:
+${f}
+
+Hamesha SIRF ek JSON object do: {"reply":"...","action":{"type":"none"}}
+reply: 1-2 chhote vaakya, bolchaal ki bhasha, koi markdown/emoji/symbol nahi (awaaz me bola jaayega). User Hindi ya Hinglish bole to Devanagari Hindi me, English bole to English me jawab do.
+action.type, sirf tab jab user ne saaf kaha ho, warna none:
+- open_app: {"type":"open_app","arg":"app ka English naam, jaise whatsapp"}
+- open_url: {"type":"open_url","arg":"https://..."} (search ke liye https://www.google.com/search?q=...)
+- call: {"type":"call","arg":"phone number sirf ank"} (number yaad rakhi baaton me ya user ne bola ho; na mile to none rakho aur number maango)
+- alarm: {"type":"alarm","hour":7,"minute":30,"label":"..."} (24 ghante)
+- remember: {"type":"remember","arg":"ek chhota tathya"}
+- forget: {"type":"forget","arg":"keyword ya all"}
+- set_character: {"type":"set_character","arg":"${Object.keys(CHARS).join('/')}"}
+Action ke saath reply me batao ki kya kar rahe ho.`}
+
+async function gemini(user){
+ const first=P('model')||'gemini-3.5-flash';
+ const models=[first,'gemini-3.5-flash-lite','gemini-flash-latest'].filter((m,i,x)=>x.indexOf(m)===i);
+ let last='';
+ for(const m of models){
+  for(let k=0;k<2;k++){
+   const r=await http(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`,{'Content-Type':'application/json','x-goog-api-key':P('gkey')},
+    JSON.stringify({system_instruction:{parts:[{text:sysPrompt()}]},contents:[...hist.slice(-20),{role:'user',parts:[{text:user}]}],generationConfig:{responseMimeType:'application/json'}}));
+   if(r.status===200)return JSON.parse(r.text).candidates[0].content.parts.filter(p=>!p.thought).map(p=>p.text||'').join('');
+   last=r.status+' '+r.text.slice(0,120);
+   if(![503,429,500].includes(r.status))break;
+   await new Promise(z=>setTimeout(z,800));
+  }
+ }
+ throw new Error(last);
+}
+function parse(raw){raw=raw.trim().replace(/^```(?:json)?|```$/gm,'').trim();
+ try{let j=JSON.parse(raw);if(Array.isArray(j))j=j[0];return[String(j.reply||'').trim(),(j.action&&typeof j.action==='object')?j.action:{}]}catch(e){return[raw,{}]}}
+async function speak(t){
+ t=t.replace(/[*#_`~]/g,'').slice(0,1500);
+ const r=await http('https://api.sarvam.ai/text-to-speech',{'Content-Type':'application/json','api-subscription-key':P('skey')},
+  JSON.stringify({text:t,target_language_code:/[\u0900-\u097F]/.test(t)?'hi-IN':'en-IN',speaker:P('speaker')||'priya',model:'bulbul:v3'}));
+ if(r.status!==200)throw new Error(r.status+' '+r.text.slice(0,120));
+ return JSON.parse(r.text).audios[0];
+}
+function doAction(a){
+ const t=a.type||'none',arg=String(a.arg||'').trim();
+ if(['open_app','open_url','call','alarm'].includes(t))return Android.action(JSON.stringify(a));
+ if(t==='remember'&&arg){if(!facts.includes(arg))facts.push(arg);S('facts',JSON.stringify(facts));return 'yaad kar liya'}
+ if(t==='forget'&&arg){facts=arg.toLowerCase()==='all'?[]:facts.filter(f=>!f.toLowerCase().includes(arg.toLowerCase()));S('facts',JSON.stringify(facts));return 'bhula diya'}
+ if(t==='set_character'&&CHARS[arg]){character=arg;S('character',arg);return 'character: '+arg}
+ return '';
+}
+
+// ---- Chat ----
+function done(){busy=false;setState('idle');if(wake)setTimeout(listenWake,300)}
+async function send(text){
+ text=text.trim();if(!text)return;
+ if(!P('gkey')||!P('skey')){log('s','⚠️ Pehle SETTINGS me dono keys daalo');openPanel('settings');return}
+ busy=true;Android.stopListen();log('u',text);setState('thinking');
+ let reply='';
+ try{
+  const [r,act]=parse(await gemini(text));reply=r;
+  hist.push({role:'user',parts:[{text}]},{role:'model',parts:[{text:r}]});
+  log('j',r);const note=doAction(act);if(note)log('s','⚙️ '+note);
+ }catch(e){log('j','⚠️ Gemini error: '+e.message);return done()}
+ try{
+  const au=new Audio('data:audio/wav;base64,'+await speak(reply));setState('speaking');
+  au.onended=done;au.onerror=done;au.play().catch(done);
+ }catch(e){log('j','⚠️ Sarvam error: '+e.message);done()}
+}
+$('send').onclick=()=>{send($('txt').value);$('txt').value=''};
+$('txt').onkeydown=e=>{if(e.key==='Enter')$('send').click()};
+
+// ---- Voice ----
+const WAKE=/(jarvis|jarvish|satya|जार्विस|जारविस|जर्विस|जार्विश|सत्या|सत्य)/i,WAKEG=new RegExp(WAKE.source,'gi');
+function listenWake(){if(wake&&!busy)Android.listen('hi-IN')}
+window.__srStart=()=>{if(!busy)setState('listening')};
+window.__sr=t=>{
+ if(!wake){send(t);return}
+ if(WAKE.test(t)){const cmd=t.replace(WAKEG,'').replace(/^[\s,।.!?]+/,'');
+  if(cmd.length>1){awake=false;send(cmd)}else{awake=true;log('s','🎙️ Ji, boliye…');listenWake()}
+ }else if(awake){awake=false;send(t)}else listenWake();
+};
+window.__srEnd=c=>{
+ if(c===9){log('s','⚠️ Mic permission do: Settings → Apps → Jarvis → Permissions → Microphone');wake=false;$('wakeb').classList.remove('on');return setState('idle')}
+ if(c===-1){log('s','⚠️ Is phone me speech recognition (Google app) nahi mila');wake=false;$('wakeb').classList.remove('on');return setState('idle')}
+ if(wake&&!busy)setTimeout(listenWake,700);else if(!busy)setState('idle');
+};
+$('mic').onclick=()=>{if(!wake&&!busy)Android.listen('hi-IN')};
+$('wakeb').onclick=()=>{wake=!wake;awake=false;$('wakeb').classList.toggle('on',wake);if(wake)listenWake();else Android.stopListen();setState(state)};
+
+// ---- Panels ----
+function el(tag,txt,cls,fn){const e=document.createElement(tag);if(txt)e.textContent=txt;if(cls)e.className=cls;if(fn)e.onclick=fn;return e}
+function field(pb,label,key,pw){pb.append(el('div',label,'hint'));const i=el('input');if(pw)i.type='password';i.value=P(key);i.onchange=()=>S(key,i.value.trim());pb.append(i)}
+function openPanel(t){
+ const pb=$('pb');pb.innerHTML='';$('pt').textContent=t.toUpperCase();$('panel').hidden=false;
+ if(t==='memory'){
+  pb.append(el('div','Bolo: "yaad rakho meri mummy ka number 98xxxxxxxx hai"','hint'));
+  if(!facts.length)pb.append(el('div','Abhi kuch yaad nahi.','hint'));
+  facts.forEach((f,i)=>{const r=el('div','','row');r.append(el('span',f),el('button','✕','',()=>{facts.splice(i,1);S('facts',JSON.stringify(facts));openPanel('memory')}));pb.append(r)});
+ }else if(t==='skills'){
+  ['📱 "WhatsApp kholo", "YouTube kholo", "camera kholo"','📞 "mummy ko call lagao" (number yaad ho to dialer khulega)','⏰ "kal subah 6 baje ka alarm lagao"','🔎 "google pe cricket score search karo"','🧠 "yaad rakho mera birthday 5 May hai"','🎭 "apna character jarvis kar do"'].forEach(s=>pb.append(el('div',s,'row')));
+ }else if(t==='character'){
+  Object.keys(CHARS).forEach(c=>pb.append(el('button',c,'chip'+(c===character?' on':''),()=>{character=c;S('character',c);openPanel('character')})));
+ }else{
+  field(pb,'Gemini API key','gkey',true);field(pb,'Sarvam API key','skey',true);
+  field(pb,'Gemini model (khali = gemini-3.5-flash)','model');field(pb,'Awaaz / speaker (khali = priya)','speaker');
+  pb.append(el('div','Keys sirf is phone me save hoti hain.','hint'),el('button','Chat reset','chip',()=>{hist=[];log('s','⚙️ chat reset')}));
+ }
+}
+document.querySelectorAll('.node').forEach(n=>n.onclick=()=>openPanel(n.dataset.t));
+$('px').onclick=()=>$('panel').hidden=true;
+if(!P('gkey')||!P('skey'))openPanel('settings');
+</script></body></html>
