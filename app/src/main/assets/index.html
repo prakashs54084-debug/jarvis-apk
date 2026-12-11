@@ -101,7 +101,7 @@ function parse(raw){raw=raw.trim().replace(/^```(?:json)?|```$/gm,'').trim();
 async function speak(t){
  t=t.replace(/[*#_`~]/g,'').slice(0,1500);
  const r=await http('https://api.sarvam.ai/text-to-speech',{'Content-Type':'application/json','api-subscription-key':P('skey')},
-  JSON.stringify({text:t,target_language_code:/[\u0900-\u097F]/.test(t)?'hi-IN':'en-IN',speaker:P('speaker')||'priya',model:'bulbul:v3'}));
+  JSON.stringify({text:t,target_language_code:/[\u0900-\u097F]/.test(t)?'hi-IN':'en-IN',speaker:(P('speaker')||'priya').trim().toLowerCase(),model:'bulbul:v3'}));
  if(r.status!==200)throw new Error(r.status+' '+r.text.slice(0,120));
  return JSON.parse(r.text).audios[0];
 }
